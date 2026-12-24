@@ -12,6 +12,7 @@
 #include "storage.h"
 #include "dmx_controller.h"
 #include "artnet_receiver.h"
+#include "effects.h"
 #include "web_ui.h"
 
 namespace {
@@ -69,10 +70,12 @@ void handleWsMessage(uint8_t *data, size_t len) {
     String action = doc["a"].as<String>();
     if (action == "bo") {
       Serial.println("[WS] Blackout received");
+      Effects::stop();
       DmxController::blackout();
       ws.textAll("{\"a\":\"bo\"}");
     } else if (action == "fo") {
       Serial.println("[WS] Full ON received");
+      Effects::stop();
       DmxController::fullOn();
       ws.textAll("{\"a\":\"fo\"}");
     }
@@ -213,6 +216,7 @@ void setupWebServer() {
       sendJsonError(request, 400, err);
       return;
     }
+    Effects::refreshPatch();
     sendJsonOk(request, id);
   }));
 
@@ -227,6 +231,7 @@ void setupWebServer() {
       sendJsonError(request, 400, err);
       return;
     }
+    Effects::refreshPatch();
     sendJsonOk(request);
   }));
 
@@ -238,6 +243,7 @@ void setupWebServer() {
       sendJsonError(request, 400, err);
       return;
     }
+    Effects::refreshPatch();
     sendJsonOk(request);
   }));
 
@@ -254,6 +260,7 @@ void setupWebServer() {
       sendJsonError(request, 400, err);
       return;
     }
+    Effects::refreshPatch();
     sendJsonOk(request, id);
   }));
 
@@ -268,6 +275,7 @@ void setupWebServer() {
       sendJsonError(request, 400, err);
       return;
     }
+    Effects::refreshPatch();
     sendJsonOk(request);
   }));
 
@@ -278,6 +286,7 @@ void setupWebServer() {
       sendJsonError(request, 404, "Fixture not found");
       return;
     }
+    Effects::refreshPatch();
     sendJsonOk(request);
   }));
 
@@ -329,8 +338,26 @@ void setupWebServer() {
       sendJsonError(request, 404, "Preset not found");
       return;
     }
+    Effects::stop();
     DmxController::setChannels(1, p->values, DMX_UNIVERSE_SIZE);
     ws.textAll(buildFullStateJson());
+    sendJsonOk(request);
+  }));
+
+  server.on("/api/effect", HTTP_GET, [](AsyncWebServerRequest *request) {
+    JsonDocument doc;
+    Effects::toJson(doc.to<JsonObject>());
+    String out;
+    serializeJson(doc, out);
+    request->send(200, "application/json", out);
+  });
+
+  server.addHandler(jsonHandler("/api/effect", [](AsyncWebServerRequest *request, JsonVariant &json) {
+    String err;
+    if (!Effects::apply(json, err)) {
+      sendJsonError(request, 400, err);
+      return;
+    }
     sendJsonOk(request);
   }));
 
@@ -458,7 +485,10 @@ void setupOta() {
   ArduinoOTA.setHostname(g_apSsid.c_str());
   ArduinoOTA.setPassword(OTA_PASSWORD);
 
-  ArduinoOTA.onStart([]() { Serial.println("[OTA] Network update start"); });
+  ArduinoOTA.onStart([]() {
+    Effects::flush();
+    Serial.println("[OTA] Network update start");
+  });
   ArduinoOTA.onEnd([]() { Serial.println("[OTA] Network update done"); });
   ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
     Serial.printf("[OTA] Progress: %u%%\r", (progress * 100) / total);
@@ -497,6 +527,7 @@ void setup() {
   setupStatusLed();
 
   Storage::begin();
+  Effects::begin();
   DmxController::begin();
   setupWifi();
   setupWebServer();
@@ -510,6 +541,7 @@ void loop() {
   ArduinoOTA.handle();
   updateStatusLed();
   ArtnetReceiver::poll();
+  Effects::loop();
 
   static uint32_t lastCleanup = 0;
   if (millis() - lastCleanup > WS_CLEANUP_MS) {
@@ -530,6 +562,7 @@ void loop() {
   if (restartPending && millis() >= restartAtMs) {
     Serial.println("[Main] Restarting...");
     delay(50);
+    Effects::flush();
     ESP.restart();
   }
 }

@@ -1,5 +1,6 @@
 #include "dmx_controller.h"
 #include "config.h"
+#include "effects.h"
 
 #include <esp_dmx.h>
 
@@ -19,6 +20,8 @@ void txTask(void *) {
   uint8_t localBuf[DMX_PACKET_SIZE];
 
   for (;;) {
+    Effects::tick();
+
     if (xSemaphoreTake(dataMutex, portMAX_DELAY) == pdTRUE) {
       memcpy(localBuf, dmxData, DMX_PACKET_SIZE);
       xSemaphoreGive(dataMutex);

@@ -82,3 +82,10 @@ constexpr const char *PRESETS_FILE = "/presets.json";
 constexpr bool ARTNET_ENABLED_DEFAULT = false;
 constexpr uint16_t ARTNET_UNIVERSE_DEFAULT = 0;
 constexpr const char *ARTNET_FILE = "/artnet.json";
+
+// ============================================================================
+// Effects
+// ============================================================================
+constexpr const char *EFFECT_FILE = "/effect.json";
+constexpr uint32_t EFFECT_SAVE_DELAY_MS = 2000;  // quiet time before writing flash
+constexpr uint32_t ARTNET_HOLD_MS = 3000;        // Art-Net keeps priority this long
