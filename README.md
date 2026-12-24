@@ -103,6 +103,17 @@ number of repetitions (0 = endless) and up to 8 colors (with a white value
 for RGBW fixtures). The settings are saved, and a running effect resumes
 after a reboot.
 
+The time and repeat settings mean something different per effect:
+
+| Effect | What it does | Time (ms) is the duration of | One repetition |
+|--------|--------------|------------------------------|----------------|
+| Static color | all fixtures show the first color | (unused) | never ends |
+| Color cycle | all fixtures switch color together | one color | all colors once |
+| Fade | all fixtures blend from color to color | one transition | all colors once |
+| Chase | each fixture has a palette color, the colors move along | one step | as many steps as colors |
+| Running light | one fixture lit at a time, next color each round | one fixture | once over all fixtures |
+| Rainbow | color wheel spread across the fixtures, ignores the palette | a full turn of the wheel | one turn |
+
 **Channel names matter.** Effects apply to every patched fixture whose profile
 has channels with one of these names (whole name, case doesn't matter):
 

@@ -549,12 +549,14 @@ void loop() {
     ws.cleanupClients();
   }
 
-  // Throttled: broadcast the new state at most every 200ms while Art-Net
-  // data keeps arriving, instead of on every single incoming packet.
-  static uint32_t lastArtnetBroadcast = 0;
-  if (millis() - lastArtnetBroadcast > 200) {
-    lastArtnetBroadcast = millis();
-    if (ArtnetReceiver::consumeDirty()) {
+  // Throttled: broadcast the new state at most every 200ms while Art-Net data
+  // or a running effect keeps changing it.
+  static uint32_t lastBroadcast = 0;
+  if (millis() - lastBroadcast > 200) {
+    lastBroadcast = millis();
+    bool artnetChanged = ArtnetReceiver::consumeDirty();
+    bool effectChanged = Effects::consumeDirty();  // both flags must be cleared
+    if ((artnetChanged || effectChanged) && ws.count()) {
       ws.textAll(buildFullStateJson());
     }
   }

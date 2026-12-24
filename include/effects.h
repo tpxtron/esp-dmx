@@ -16,6 +16,10 @@ void refreshPatch();
 // Writes the current effect frame into the DMX buffer.
 void tick();
 
+// True once after the engine changed DMX values since the last call, so the
+// web UI can be brought up to date.
+bool consumeDirty();
+
 // Stops the effect (last look stays). No effect value is written after it returns.
 void stop();
 

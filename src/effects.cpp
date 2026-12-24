@@ -32,6 +32,7 @@ bool g_running = false;
 uint32_t g_startMs = 0;
 bool g_dirty = false;
 uint32_t g_dirtyMs = 0;
+volatile bool g_outputChanged = false;
 
 struct Lock {
   Lock() { xSemaphoreTake(g_mutex, portMAX_DELAY); }
@@ -55,6 +56,12 @@ void load() {
   DeserializationError err = deserializeJson(doc, f);
   f.close();
   if (!err) fx::applyJson(doc.as<JsonVariantConst>(), g_params, g_running);
+}
+
+void writeChannel(uint16_t channel, uint8_t value) {
+  if (DmxController::getChannel(channel) == value) return;
+  DmxController::setChannel(channel, value);
+  g_outputChanged = true;
 }
 
 } // namespace
@@ -95,7 +102,7 @@ void refreshPatch() {
   if (g_running && !artnetActive()) {
     for (const PatchFixture &f : g_patch) {
       for (size_t i = 0; i < f.roles.size(); i++) {
-        if (f.roles[i] != fx::Role::None) DmxController::setChannel(f.address + i, 0);
+        if (f.roles[i] != fx::Role::None) writeChannel(f.address + i, 0);
       }
     }
   }
@@ -121,9 +128,15 @@ void tick() {
     fx::Color color = fx::colorAt(g_params, index++, g_count, elapsed);
     for (size_t i = 0; i < f.roles.size(); i++) {
       if (f.roles[i] == fx::Role::None) continue;
-      DmxController::setChannel(f.address + i, fx::channelValue(f.roles[i], color, f.caps, g_params.brightness));
+      writeChannel(f.address + i, fx::channelValue(f.roles[i], color, f.caps, g_params.brightness));
     }
   }
+}
+
+bool consumeDirty() {
+  if (!g_outputChanged) return false;
+  g_outputChanged = false;
+  return true;
 }
 
 void stop() {
