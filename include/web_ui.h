@@ -120,6 +120,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTMLDOC(
   <button class="tab" data-tab="fixtures">Fixtures</button>
   <button class="tab" data-tab="raw">Raw channel</button>
   <button class="tab" data-tab="presets">Presets</button>
+  <button class="tab" data-tab="effects">Effects</button>
   <button class="tab" data-tab="wifi">Wi-Fi</button>
   <button class="tab" data-tab="artnet">Art-Net</button>
   <button class="tab" data-tab="ota">Firmware</button>
@@ -219,6 +220,64 @@ static const char INDEX_HTML[] PROGMEM = R"HTMLDOC(
     </div>
 
     <div id="presets-list"></div>
+  </section>
+
+  <section id="tab-effects">
+    <div class="card">
+      <h2>Effects</h2>
+      <p style="color:var(--muted); font-size:13px;">
+        Calculated on the controller itself; keeps running without a browser
+        and resumes after a reboot. Stop keeps the last look, Blackout stops
+        and goes dark.
+      </p>
+      <div class="row">
+        <div class="field"><label for="fx2-effect">Effect</label>
+          <select id="fx2-effect" onchange="sendEffect({effect: this.value})">
+            <option value="static">Static color</option>
+            <option value="cycle">Color cycle</option>
+            <option value="fade">Fade</option>
+            <option value="chase">Chase</option>
+            <option value="running">Running light</option>
+            <option value="rainbow">Rainbow</option>
+          </select>
+        </div>
+        <button class="btn" onclick="sendEffect({running: true})">Start</button>
+        <button class="btn secondary" onclick="sendEffect({running: false})">Stop</button>
+        <span id="fx2-state" role="status" style="font-size:13px; color:var(--muted);"></span>
+      </div>
+      <div class="row" style="margin-top:12px;">
+        <div class="field"><label for="fx2-speed">Step / transition time (ms)</label>
+          <input type="number" id="fx2-speed" min="100" max="60000" step="100" onchange="sendEffect({speedMs: Number(this.value)})"></div>
+        <div class="field"><label for="fx2-repeat">Repeat (0 = endless)</label>
+          <input type="number" id="fx2-repeat" min="0" max="1000" onchange="sendEffect({repeat: Number(this.value)})"></div>
+        <div class="field"><label for="fx2-reverse">Direction</label>
+          <select id="fx2-reverse" onchange="sendEffect({reverse: this.value === '1'})">
+            <option value="0">Forward</option>
+            <option value="1">Backward</option>
+          </select>
+        </div>
+        <div class="field" style="flex:1; min-width:200px;"><label for="fx2-brightness">Brightness</label>
+          <input type="range" id="fx2-brightness" min="0" max="255" onchange="sendEffect({brightness: Number(this.value)})"></div>
+      </div>
+      <div id="effect-msg" class="msg" role="alert"></div>
+    </div>
+
+    <div class="card">
+      <h2>Colors</h2>
+      <p style="color:var(--muted); font-size:13px;">
+        Static color uses the first one. Rainbow ignores the palette.
+      </p>
+      <div id="fx2-colors"></div>
+      <button class="btn secondary" id="fx2-add-color" onclick="addEffectColor()">+ Add color</button>
+    </div>
+
+    <div class="card">
+      <h2>Fixtures used by effects</h2>
+      <p style="color:var(--muted); font-size:13px;">
+        Recognized by channel name: Red/R, Green/G, Blue/B, White/W, Dimmer.
+      </p>
+      <div id="fx2-fixtures"></div>
+    </div>
   </section>
 
   <section id="tab-wifi">
@@ -807,12 +866,102 @@ async function deletePreset(id){
   refreshPresets();
 }
 
+// ---------------------------------------------------------------------------
+// Effects
+// ---------------------------------------------------------------------------
+let effectColors = [];
+let renderedColors = '';
+
+async function sendEffect(change){
+  const msg = $('effect-msg');
+  msg.textContent = '';
+  try{
+    await api('/api/effect', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(change)
+    });
+  }catch(e){
+    msg.className = 'msg error'; msg.textContent = e.message;
+    document.activeElement.blur(); // lets the refresh restore the valid value
+  }
+  refreshEffect();
+}
+
+function addEffectColor(){
+  sendEffect({colors: [...effectColors, '#FFFFFF00']});
+}
+
+function renderEffectColors(){
+  const key = effectColors.join();
+  if(key === renderedColors) return; // don't rebuild under an open color picker
+  renderedColors = key;
+  const wrap = $('fx2-colors');
+  wrap.innerHTML = '';
+  effectColors.forEach((color, i) => {
+    const row = document.createElement('div');
+    row.className = 'channel-row';
+    row.innerHTML = `
+      <span class="chnum">${i + 1}</span>
+      <input type="color" aria-label="Color ${i + 1}" value="${color.slice(0, 7).toLowerCase()}">
+      <label for="fx2-white-${i}" class="chnum" style="width:auto;">White</label>
+      <input type="number" id="fx2-white-${i}" min="0" max="255" value="${parseInt(color.slice(7) || '0', 16)}">
+      <button type="button" aria-label="Remove color ${i + 1}">&times;</button>
+    `;
+    const rgb = row.querySelector('input[type=color]');
+    const white = row.querySelector('input[type=number]');
+    const change = () => {
+      const w = Math.min(255, Math.max(0, parseInt(white.value, 10) || 0));
+      const next = [...effectColors];
+      next[i] = rgb.value + w.toString(16).padStart(2, '0');
+      sendEffect({colors: next});
+    };
+    rgb.onchange = change;
+    white.onchange = change;
+    const remove = row.querySelector('button');
+    remove.disabled = effectColors.length <= 1;
+    remove.onclick = () => sendEffect({colors: effectColors.filter((_, j) => j !== i)});
+    wrap.appendChild(row);
+  });
+  $('fx2-add-color').disabled = effectColors.length >= 8;
+}
+
+function renderEffectFixtures(fixtures){
+  const list = $('fx2-fixtures');
+  list.innerHTML = '';
+  if(!fixtures.length){
+    list.innerHTML = '<div class="empty">No fixtures patched yet.</div>';
+  }
+  fixtures.forEach(f => {
+    const line = document.createElement('div');
+    line.style.fontSize = '13px';
+    line.textContent = f.name + ': ' + (f.roles.length ? f.roles.join(', ') : 'not recognized');
+    list.appendChild(line);
+  });
+}
+
+async function refreshEffect(){
+  try{
+    const e = await api('/api/effect');
+    const set = (id, v) => { if(document.activeElement !== $(id)) $(id).value = v; };
+    set('fx2-effect', e.effect);
+    set('fx2-speed', e.speedMs);
+    set('fx2-repeat', e.repeat);
+    set('fx2-reverse', e.reverse ? '1' : '0');
+    set('fx2-brightness', e.brightness);
+    $('fx2-state').textContent = e.running ? 'Running' : 'Stopped';
+    effectColors = e.colors;
+    renderEffectColors();
+    renderEffectFixtures(e.fixtures);
+  }catch(e){ /* ignore */ }
+}
+
 async function refreshAll(){
   await refreshStatus();
   await refreshProfiles();
   await refreshFixtures();
   await refreshPresets();
   await refreshArtnet();
+  await refreshEffect();
   renderDmxState();
 }
 
@@ -821,6 +970,7 @@ connectWs();
 refreshAll();
 setInterval(refreshStatus, 5000);
 setInterval(refreshArtnet, 3000);
+setInterval(refreshEffect, 3000);
 </script>
 </body>
 </html>

@@ -94,6 +94,63 @@ Art-Net input and point your software at the board's IP address.
 
 ![Art-Net tab](docs/screenshots/artnet-tab.png)
 
+## Built-in effects
+
+The **Effects** tab runs light shows on the controller itself, no lighting
+software or open browser needed: Static color, Color cycle, Fade, Chase,
+Running light and Rainbow. You can set the step time, brightness, direction,
+number of repetitions (0 = endless) and up to 8 colors (with a white value
+for RGBW fixtures). The settings are saved, and a running effect resumes
+after a reboot.
+
+**Channel names matter.** Effects apply to every patched fixture whose profile
+has channels with one of these names (whole name, case doesn't matter):
+
+| Role | Names |
+|------|-------|
+| Red | Red, R, Rot |
+| Green | Green, G, Grün, Gruen |
+| Blue | Blue, B, Blau |
+| White | White, W, Weiß, Weiss |
+| Dimmer | Dimmer, Dim, Master, Intensity |
+
+All other channels (pan, strobe, shutter...) are left alone, so set those with
+the sliders. The Effects tab lists what was recognized for each fixture.
+Fixtures are ordered by DMX address.
+
+How it interacts with the rest:
+
+- **Stop** keeps the last look; **Blackout** stops and goes dark.
+- **Full ON** and recalling a **preset** also stop the effect.
+- While an effect runs it overwrites the color and dimmer sliders.
+- **Art-Net** wins while packets arrive; the effect takes over again 3 s after
+  the last one.
+
+### HTTP API
+
+`GET /api/effect` returns the current settings and the recognized fixtures.
+`POST /api/effect` takes any subset of these fields; an invalid value returns
+400 and changes nothing.
+
+| Field | Values |
+|-------|--------|
+| `effect` | `static`, `cycle`, `fade`, `chase`, `running`, `rainbow` |
+| `running` | `true` / `false` |
+| `speedMs` | 100-60000 |
+| `brightness` | 0-255 |
+| `reverse` | `true` / `false` |
+| `repeat` | 0-1000 (0 = endless) |
+| `colors` | 1-8 strings, `#RRGGBB` or `#RRGGBBWW` |
+
+```sh
+curl -X POST http://192.168.4.1/api/effect \
+  -H 'Content-Type: application/json' \
+  -d '{"effect":"chase","speedMs":500,"colors":["#FF0000","#0000FF"],"running":true}'
+```
+
+Presets are recalled with `POST /api/presets/recall` and `{"id":1}`. Like the
+rest of the web interface, the API has no login.
+
 ## Updating the firmware later
 
 Once the board is installed somewhere, you don't need a cable to update it:
