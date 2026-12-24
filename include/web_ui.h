@@ -121,6 +121,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTMLDOC(
   <button class="tab" data-tab="raw">Raw channel</button>
   <button class="tab" data-tab="presets">Presets</button>
   <button class="tab" data-tab="effects">Effects</button>
+  <button class="tab" data-tab="chases">Chases</button>
   <button class="tab" data-tab="wifi">Wi-Fi</button>
   <button class="tab" data-tab="artnet">Art-Net</button>
   <button class="tab" data-tab="ota">Firmware</button>
@@ -258,14 +259,18 @@ static const char INDEX_HTML[] PROGMEM = R"HTMLDOC(
       </p>
       <div class="row">
         <div class="field"><label for="fx2-effect">Effect</label>
-          <select id="fx2-effect" onchange="sendEffect({effect: this.value})">
+          <select id="fx2-effect" onchange="selectEffect(this.value)">
             <option value="static">Static color</option>
             <option value="cycle">Color cycle</option>
             <option value="fade">Fade</option>
             <option value="chase">Chase</option>
             <option value="running">Running light</option>
             <option value="rainbow">Rainbow</option>
+            <option value="custom">Custom chase</option>
           </select>
+        </div>
+        <div class="field"><label for="fx2-chase">Chase</label>
+          <select id="fx2-chase" onchange="sendEffect({effect: 'custom', chase: Number(this.value)})"></select>
         </div>
         <button class="btn" onclick="sendEffect({running: true})">Start</button>
         <button class="btn secondary" onclick="sendEffect({running: false})">Stop</button>
@@ -303,6 +308,37 @@ static const char INDEX_HTML[] PROGMEM = R"HTMLDOC(
         Recognized by channel name: Red/R, Green/G, Blue/B, White/W, Dimmer.
       </p>
       <div id="fx2-fixtures"></div>
+    </div>
+  </section>
+
+  <section id="tab-chases">
+    <div class="card">
+      <h2>Chase editor</h2>
+      <p style="color:var(--muted); font-size:13px;">
+        Steps play in a loop. Fade is the blend into a step and is part of the
+        step time; 0 switches hard. Nothing changes on the controller until you save.
+      </p>
+      <div class="row">
+        <div class="field" style="min-width:180px;"><label for="ch-select">Saved chases</label>
+          <select id="ch-select" onchange="openChase(Number(this.value))"></select></div>
+        <button class="btn secondary" onclick="newChase()">New</button>
+        <button class="btn danger" id="ch-delete" onclick="deleteChase()">Delete</button>
+      </div>
+      <div id="ch-editor" style="display:none; margin-top:12px;">
+        <div class="row">
+          <div class="field" style="flex:1; min-width:180px;"><label for="ch-name">Name</label>
+            <input type="text" id="ch-name" maxlength="32" oninput="chaseDraft.name = this.value; chaseDirty = true"></div>
+          <div class="field"><label for="ch-speed">Step time (ms)</label>
+            <input type="number" id="ch-speed" min="100" max="60000" step="100" oninput="chaseDraft.speedMs = Number(this.value); chaseDirty = true"></div>
+        </div>
+        <div style="overflow-x:auto; margin-top:12px;"><table class="raw" id="ch-table"></table></div>
+        <div class="row" style="margin-top:12px;">
+          <button class="btn secondary" id="ch-add" onclick="addChaseStep()">+ Step</button>
+          <button class="btn" onclick="saveChase(false)">Save</button>
+          <button class="btn warn" onclick="saveChase(true)">Save &amp; start</button>
+        </div>
+      </div>
+      <div id="ch-msg" class="msg" role="status"></div>
     </div>
   </section>
 
@@ -1186,6 +1222,7 @@ async function refreshEffect(){
     const e = await api('/api/effect');
     const set = (id, v) => { if(document.activeElement !== $(id)) $(id).value = v; };
     set('fx2-effect', e.effect);
+    if(e.chase) set('fx2-chase', e.chase);
     set('fx2-speed', e.speedMs);
     set('fx2-repeat', e.repeat);
     set('fx2-reverse', e.reverse ? '1' : '0');
@@ -1197,12 +1234,214 @@ async function refreshEffect(){
   }catch(e){ /* ignore */ }
 }
 
+// ---------------------------------------------------------------------------
+// Chase editor (works on a copy; the controller only changes on save)
+// ---------------------------------------------------------------------------
+let chaseList = [];
+let chaseColumns = [];  // fixtures the effects can drive
+let chaseDraft = null;  // {id, name, speedMs, steps:[{fadeMs, colors:{fixtureId: '#RRGGBBWW'}}]}
+let chaseDirty = false;
+let chaseSeq = 0;
+const BLACK = '#00000000';
+
+window.addEventListener('beforeunload', e => { if(chaseDirty) e.preventDefault(); });
+document.querySelector('nav [data-tab="chases"]').addEventListener('click', () => showChaseTab());
+
+function chaseMessage(text, kind){
+  $('ch-msg').className = 'msg ' + (kind || '');
+  $('ch-msg').textContent = text;
+}
+
+function postJson(path, body){
+  return api(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+}
+
+function mayDiscardChase(){
+  return !chaseDirty || confirm('Discard unsaved changes to this chase?');
+}
+
+async function refreshChaseList(){
+  chaseList = (await api('/api/chases')).chases;
+  for(const id of ['ch-select', 'fx2-chase']){
+    const select = $(id);
+    const previous = select.value;
+    select.innerHTML = '';
+    chaseList.forEach(c => select.add(new Option(c.name, c.id)));
+    select.value = previous;
+  }
+  $('ch-select').value = chaseDraft ? chaseDraft.id : '';
+}
+
+async function showChaseTab(){
+  try{
+    const effect = await api('/api/effect');
+    chaseColumns = effect.fixtures.filter(f => f.roles.length)
+      .map(f => ({id: f.id, name: f.name, white: f.roles.includes('White')}));
+    await refreshChaseList();
+    if(!chaseDraft && chaseList.length) await openChase(chaseList[0].id);
+    else renderChase();
+  }catch(e){ chaseMessage('Could not load the chases: ' + e.message, 'error'); }
+}
+
+async function openChase(id){
+  if(!mayDiscardChase()){ $('ch-select').value = chaseDraft.id; return; }
+  const seq = ++chaseSeq;
+  try{
+    const c = await api('/api/chases/get?id=' + id);
+    if(seq !== chaseSeq) return;
+    chaseDraft = {id: c.id, name: c.name, speedMs: c.speedMs, steps: c.steps.map(step => ({
+      fadeMs: step.fadeMs,
+      colors: Object.fromEntries(c.fixtures.map((fixture, i) => [fixture, step.colors[i]]))
+    }))};
+    chaseDirty = false;
+    $('ch-select').value = id;
+    chaseMessage('');
+    renderChase();
+  }catch(e){ chaseMessage(e.message, 'error'); }
+}
+
+function newChase(){
+  if(!mayDiscardChase()) return;
+  chaseSeq++;
+  chaseDraft = {id: 0, name: '', speedMs: 500, steps: [{fadeMs: 0, colors: {}}]};
+  chaseDirty = false;
+  $('ch-select').value = '';
+  chaseMessage('');
+  renderChase();
+}
+
+function editSteps(change){
+  change(chaseDraft.steps);
+  chaseDirty = true;
+  renderChase();
+}
+
+function addChaseStep(){
+  editSteps(steps => {
+    const last = steps[steps.length - 1];
+    steps.push({fadeMs: last.fadeMs, colors: {...last.colors}});
+  });
+}
+
+function chaseColorInputs(step, stepNo, column){
+  const cell = document.createElement('td');
+  const value = step.colors[column.id] || BLACK;
+  const rgb = document.createElement('input');
+  rgb.type = 'color';
+  rgb.value = value.slice(0, 7).toLowerCase();
+  rgb.setAttribute('aria-label', `Step ${stepNo}, ${column.name}`);
+  const white = document.createElement('input');
+  white.type = 'number';
+  white.min = 0; white.max = 255;
+  white.value = parseInt(value.slice(7) || '0', 16);
+  white.style.width = '64px';
+  white.title = 'White';
+  white.setAttribute('aria-label', `Step ${stepNo}, ${column.name}, white`);
+  const change = () => {
+    const w = column.white ? Math.min(255, Math.max(0, parseInt(white.value, 10) || 0)) : 0;
+    step.colors[column.id] = rgb.value + w.toString(16).padStart(2, '0');
+    chaseDirty = true;
+  };
+  rgb.oninput = change;
+  white.oninput = change;
+  cell.append(rgb);
+  if(column.white) cell.append(' W ', white);
+  return cell;
+}
+
+function renderChase(){
+  $('ch-delete').disabled = !chaseDraft;
+  $('ch-editor').style.display = chaseDraft ? 'block' : 'none';
+  if(!chaseDraft) return;
+  $('ch-name').value = chaseDraft.name;
+  $('ch-speed').value = chaseDraft.speedMs;
+  const table = $('ch-table');
+  table.innerHTML = '';
+  const head = table.insertRow();
+  ['Step', 'Fade ms', ...chaseColumns.map(c => c.name), ''].forEach(text => {
+    const th = document.createElement('th');
+    th.textContent = text;
+    head.appendChild(th);
+  });
+  const count = chaseDraft.steps.length;
+  chaseDraft.steps.forEach((step, i) => {
+    const row = table.insertRow();
+    row.insertCell().textContent = i + 1;
+    const fade = document.createElement('input');
+    fade.type = 'number';
+    fade.min = 0; fade.step = 100;
+    fade.value = step.fadeMs;
+    fade.setAttribute('aria-label', `Step ${i + 1} fade in milliseconds`);
+    fade.oninput = () => { step.fadeMs = Number(fade.value); chaseDirty = true; };
+    row.insertCell().appendChild(fade);
+    chaseColumns.forEach(column => row.appendChild(chaseColorInputs(step, i + 1, column)));
+    const actions = document.createElement('div');  // flex on the cell itself would misalign it
+    actions.className = 'fixture-actions';
+    row.insertCell().appendChild(actions);
+    const button = (label, title, disabled, onclick) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.setAttribute('aria-label', `${title} step ${i + 1}`);
+      b.disabled = disabled;
+      b.onclick = onclick;
+      actions.appendChild(b);
+    };
+    button('Duplicate', 'Duplicate', count >= 32,
+      () => editSteps(s => s.splice(i + 1, 0, {fadeMs: step.fadeMs, colors: {...step.colors}})));
+    button('Up', 'Move up', i === 0, () => editSteps(s => s.splice(i - 1, 0, ...s.splice(i, 1))));
+    button('Down', 'Move down', i === count - 1, () => editSteps(s => s.splice(i + 1, 0, ...s.splice(i, 1))));
+    button('\u00d7', 'Remove', count <= 1, () => editSteps(s => s.splice(i, 1)));
+  });
+  $('ch-add').disabled = count >= 32;
+  if(!chaseColumns.length) chaseMessage('No fixtures with color or dimmer channels patched yet.', 'error');
+}
+
+async function saveChase(start){
+  const draft = chaseDraft;
+  chaseMessage('');
+  try{
+    const saved = await postJson('/api/chases', {
+      id: draft.id || undefined,
+      name: draft.name.trim(),
+      speedMs: draft.speedMs,
+      fixtures: chaseColumns.map(c => c.id),
+      steps: draft.steps.map(step => ({fadeMs: step.fadeMs, colors: chaseColumns.map(c => step.colors[c.id] || BLACK)}))
+    });
+    draft.id = saved.id;
+    if(chaseDraft === draft) chaseDirty = false;
+    await refreshChaseList();
+    if(start) await postJson('/api/effect', {effect: 'custom', chase: draft.id, running: true});
+    chaseMessage(start ? 'Saved and started.' : 'Saved.', 'ok');
+    refreshEffect();
+  }catch(e){ chaseMessage(e.message, 'error'); }
+}
+
+async function deleteChase(){
+  if(!chaseDraft || !confirm('Delete this chase?')) return;
+  try{
+    if(chaseDraft.id) await postJson('/api/chases/delete', {id: chaseDraft.id});
+    chaseDraft = null;
+    chaseDirty = false;
+    chaseMessage('Deleted.', 'ok');
+    renderChase();
+    await refreshChaseList();
+    if(chaseList.length) await openChase(chaseList[0].id);
+  }catch(e){ chaseMessage(e.message, 'error'); }
+}
+
+function selectEffect(effect){
+  const chase = Number($('fx2-chase').value);
+  sendEffect(effect === 'custom' && chase ? {effect, chase} : {effect});
+}
+
 async function refreshAll(){
   await refreshStatus();
   await refreshProfiles();
   await refreshFixtures();
   await refreshPresets();
   await refreshArtnet();
+  await refreshChaseList().catch(() => {});
   await refreshEffect();
   renderDmxState();
 }

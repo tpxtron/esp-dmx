@@ -130,6 +130,15 @@ The time and repeat settings mean something different per effect:
 | Running light | one fixture lit at a time, next color each round | one fixture | once over all fixtures |
 | Rainbow | color wheel spread across the fixtures, ignores the palette | a full turn of the wheel | one turn |
 
+### Your own chases
+
+On the **Chases** tab you build loops from steps: each step has a color per
+fixture and a fade time. The fade blends from the previous step and is part of
+the step time (0 = hard switch). Press **Save** or **Save & start**; up to 8
+chases with 32 steps each. Every chase keeps its own step time, which you can
+still change on the Effects tab while it plays. Brightness, direction and
+repeat work as for the other effects.
+
 **Channel names matter.** Effects apply to every patched fixture whose profile
 has channels with one of these names (whole name, case doesn't matter):
 
@@ -161,7 +170,8 @@ How it interacts with the rest:
 
 | Field | Values |
 |-------|--------|
-| `effect` | `static`, `cycle`, `fade`, `chase`, `running`, `rainbow` |
+| `effect` | `static`, `cycle`, `fade`, `chase`, `running`, `rainbow`, `custom` |
+| `chase` | id of a saved chase (for `custom`) |
 | `running` | `true` / `false` |
 | `speedMs` | 100-60000 |
 | `brightness` | 0-255 |
@@ -174,6 +184,9 @@ curl -X POST http://192.168.4.1/api/effect \
   -H 'Content-Type: application/json' \
   -d '{"effect":"chase","speedMs":500,"colors":["#FF0000","#0000FF"],"running":true}'
 ```
+
+Start a saved chase with `{"effect":"custom","chase":1,"running":true}`;
+`GET /api/chases` lists ids and names.
 
 Presets are recalled with `POST /api/presets/recall` and `{"id":1}`. Like the
 rest of the web interface, the API has no login.
