@@ -81,6 +81,22 @@ each channel your fixture has:
 
 ![Profiles tab](docs/screenshots/profiles-tab.png)
 
+**Or install it from the fixture library.** On the Profiles tab, search the
+[Open Fixture Library](https://open-fixture-library.org) (MIT), pick a mode
+and press **Install**. Color and dimmer channels are named so that the effects
+recognize them.
+
+- The search runs in your browser and needs internet access there (it loads
+  from cdn.jsdelivr.net). That works when the controller is on your Wi-Fi;
+  connected only to its own hotspot you usually have no internet. Then use
+  **Or load a JSON file** with a file downloaded earlier (format "Open Fixture
+  Library JSON").
+- Modes with more than 32 channels don't fit into a profile. The controller
+  holds up to 32 profiles.
+- Default values are not imported: if a fixture stays dark during an effect,
+  open its shutter with the slider.
+- Set the fixture itself to the same mode you installed.
+
 **2. Patch a fixture** — pick a profile, give it a name and a start
 address, and named sliders appear instantly:
 

@@ -159,6 +159,32 @@ static const char INDEX_HTML[] PROGMEM = R"HTMLDOC(
       <div id="profile-msg" class="msg"></div>
     </div>
 
+    <div class="card">
+      <h2>Fixture library</h2>
+      <p style="color:var(--muted); font-size:13px;">
+        Search the <a href="https://open-fixture-library.org" target="_blank" rel="noopener" style="color:var(--accent2);">Open Fixture Library</a>.
+        The search loads data from the internet (cdn.jsdelivr.net), so your
+        phone or computer needs a connection. Without one, load a fixture JSON
+        file you downloaded earlier.
+      </p>
+      <div class="row">
+        <div class="field" style="flex:1; min-width:200px;"><label for="lib-search">Manufacturer or model</label>
+          <input type="text" id="lib-search" placeholder="e.g. stairville par" oninput="searchLibrary()"></div>
+        <div class="field"><label for="lib-file">Or load a JSON file</label>
+          <input type="file" id="lib-file" accept=".json" onchange="loadLibraryFile(this)"></div>
+      </div>
+      <div id="lib-results" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;"></div>
+      <div id="lib-device" style="display:none; margin-top:12px;">
+        <div class="row">
+          <div class="field" style="flex:1; min-width:200px;"><label for="lib-mode" id="lib-name"></label>
+            <select id="lib-mode" onchange="previewLibraryMode()"></select></div>
+          <button class="btn" id="lib-install" onclick="installLibraryMode()">Install</button>
+        </div>
+        <div id="lib-preview" style="font-size:12px; color:var(--muted); margin-top:8px;"></div>
+      </div>
+      <div id="lib-msg" class="msg" role="status"></div>
+    </div>
+
     <div id="profiles-list"></div>
   </section>
 
@@ -551,6 +577,136 @@ async function refreshStatus(){
     $('status').innerHTML = html;
     if(!wifiFormDirty) $('wifi-ssid').value = s.staSsid || '';
   } catch(e){ /* ignore */ }
+}
+
+// ---------------------------------------------------------------------------
+// Fixture library (runs in the browser; the controller only gets the profile)
+// ---------------------------------------------------------------------------
+const OFL_FILES = 'https://cdn.jsdelivr.net/gh/OpenLightingProject/open-fixture-library@master/fixtures/';
+const OFL_INDEX = 'https://data.jsdelivr.com/v1/packages/gh/OpenLightingProject/open-fixture-library@master?structure=flat';
+let libIndex = null;  // promise of [{path, label, words}]
+let libDevice = null; // {title, modes}
+let libSeq = 0;       // only the latest search/selection may update the page
+
+function libMessage(text, kind){
+  $('lib-msg').className = 'msg ' + (kind || '');
+  $('lib-msg').textContent = text;
+}
+
+async function libJson(url){
+  const res = await fetch(url);
+  if(!res.ok) throw new Error('HTTP error ' + res.status);
+  return res.json();
+}
+
+function loadLibraryIndex(){
+  if(!libIndex){
+    libIndex = Promise.all([libJson(OFL_INDEX), libJson(OFL_FILES + 'manufacturers.json')]).then(([index, makers]) =>
+      index.files.map(f => f.name.match(/^\/fixtures\/([^/]+)\/([^/]+)\.json$/)).filter(Boolean).map(m => {
+        const maker = (makers[m[1]] && makers[m[1]].name) || m[1];
+        return {path: m[1] + '/' + m[2], maker, label: maker + ' – ' + m[2],
+                words: (maker + ' ' + m[1] + ' ' + m[2]).toLowerCase().replace(/-/g, ' ')};
+      }));
+    libIndex.catch(() => { libIndex = null; }); // retry on the next keystroke
+  }
+  return libIndex;
+}
+
+async function searchLibrary(){
+  const seq = ++libSeq;
+  const words = $('lib-search').value.toLowerCase().replace(/-/g, ' ').split(' ').filter(Boolean);
+  const results = $('lib-results');
+  if(words.join('').length < 2){ results.innerHTML = ''; libMessage(''); return; }
+  libMessage('Loading...');
+  let index;
+  try{ index = await loadLibraryIndex(); }
+  catch(e){
+    if(seq === libSeq) libMessage('Library not reachable (no internet?). You can load a JSON file instead.', 'error');
+    return;
+  }
+  if(seq !== libSeq) return;
+  const hits = index.filter(f => words.every(w => f.words.includes(w)));
+  results.innerHTML = '';
+  hits.slice(0, 30).forEach(hit => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn secondary';
+    button.textContent = hit.label;
+    button.onclick = () => pickLibraryFixture(hit);
+    results.appendChild(button);
+  });
+  libMessage(!hits.length ? 'No matching fixture.' : hits.length > 30 ? `${hits.length} matches, showing 30.` : '');
+}
+
+async function pickLibraryFixture(hit){
+  const seq = ++libSeq;
+  $('lib-device').style.display = 'none';
+  libMessage('Loading...');
+  try{
+    let maker = hit.maker;
+    let fixture = await libJson(OFL_FILES + hit.path + '.json');
+    if(fixture.redirectTo) fixture = await libJson(OFL_FILES + fixture.redirectTo + '.json');
+    if(seq === libSeq) showLibraryFixture(fixture, maker);
+  }catch(e){
+    if(seq === libSeq) libMessage('Could not load this fixture: ' + e.message, 'error');
+  }
+}
+
+async function loadLibraryFile(input){
+  const file = input.files[0];
+  if(!file) return;
+  const seq = ++libSeq;
+  $('lib-device').style.display = 'none';
+  try{
+    const fixture = JSON.parse(await file.text());
+    if(seq === libSeq) showLibraryFixture(fixture, '');
+  }catch(e){
+    if(seq === libSeq) libMessage('Could not read the file: ' + e.message, 'error');
+  }
+  input.value = ''; // the same file can be chosen again
+}
+
+function showLibraryFixture(fixture, maker){
+  const modes = oflModes(fixture);
+  libDevice = {title: [maker, fixture.name || 'Fixture'].filter(Boolean).join(' '), modes};
+  $('lib-name').textContent = libDevice.title + ' – mode';
+  const select = $('lib-mode');
+  select.innerHTML = '';
+  modes.forEach((mode, i) => {
+    const tooLarge = mode.channels.length > 32;
+    const option = new Option(`${mode.name} (${tooLarge ? 'more than 32 ch, too large' : mode.channels.length + ' ch'})`, i);
+    option.disabled = tooLarge || !mode.channels.length;
+    select.add(option);
+  });
+  select.selectedIndex = [...select.options].findIndex(o => !o.disabled);
+  $('lib-device').style.display = 'block';
+  libMessage('');
+  previewLibraryMode();
+}
+
+function previewLibraryMode(){
+  const mode = libDevice.modes[$('lib-mode').value];
+  $('lib-install').disabled = !mode;
+  $('lib-preview').textContent = mode
+    ? mode.channels.map((name, i) => `${i + 1}: ${name}`).join(', ')
+    : 'No mode of this fixture fits into a profile (32 channels).';
+}
+
+async function installLibraryMode(){
+  const mode = libDevice.modes[$('lib-mode').value];
+  const name = `${libDevice.title} (${mode.name})`;
+  $('lib-install').disabled = true; // stays off until another mode is picked
+  try{
+    await api('/api/profiles', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({name, channels: mode.channels})
+    });
+    libMessage(`Installed "${name}". Add it on the Fixtures tab.`, 'ok');
+    await refreshProfiles();
+  }catch(e){
+    libMessage(e.message, 'error');
+    $('lib-install').disabled = false;
+  }
 }
 
 function channelRowsCount(){
