@@ -13,6 +13,7 @@
 #include "dmx_controller.h"
 #include "artnet_receiver.h"
 #include "effects.h"
+#include "chases.h"
 #include "web_ui.h"
 
 namespace {
@@ -358,6 +359,56 @@ void setupWebServer() {
       sendJsonError(request, 400, err);
       return;
     }
+    sendJsonOk(request);
+  }));
+
+  // "/api/chases/get" first: the plain route below also matches sub-paths.
+  server.on("/api/chases/get", HTTP_GET, [](AsyncWebServerRequest *request) {
+    uint16_t id = request->hasParam("id") ? request->getParam("id")->value().toInt() : 0;
+    fx::Chase chase;
+    if (!Chases::load(id, chase)) {
+      sendJsonError(request, 404, "Chase not found");
+      return;
+    }
+    JsonDocument doc;
+    fx::chaseToJson(chase, doc.to<JsonObject>());
+    doc["id"] = id;
+    String out;
+    serializeJson(doc, out);
+    request->send(200, "application/json", out);
+  });
+
+  server.on("/api/chases", HTTP_GET, [](AsyncWebServerRequest *request) {
+    JsonDocument doc;
+    Chases::list(doc["chases"].to<JsonArray>());
+    String out;
+    serializeJson(doc, out);
+    request->send(200, "application/json", out);
+  });
+
+  server.addHandler(jsonHandler("/api/chases", [](AsyncWebServerRequest *request, JsonVariant &json) {
+    fx::Chase chase;
+    if (const char *error = fx::parseChase(json, chase)) {
+      sendJsonError(request, 400, error);
+      return;
+    }
+    String err;
+    uint16_t id = Chases::save(json["id"] | 0, chase, err);
+    if (!id) {
+      sendJsonError(request, 400, err);
+      return;
+    }
+    Effects::chaseChanged(id);
+    sendJsonOk(request, id);
+  }));
+
+  server.addHandler(jsonHandler("/api/chases/delete", [](AsyncWebServerRequest *request, JsonVariant &json) {
+    uint16_t id = json["id"] | 0;
+    if (!Chases::remove(id)) {
+      sendJsonError(request, 404, "Chase not found");
+      return;
+    }
+    Effects::chaseChanged(id);
     sendJsonOk(request);
   }));
 

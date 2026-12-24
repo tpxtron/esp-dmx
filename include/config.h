@@ -86,6 +86,7 @@ constexpr const char *ARTNET_FILE = "/artnet.json";
 // ============================================================================
 // Effects
 // ============================================================================
+constexpr int MAX_CHASES = 8;
 constexpr const char *EFFECT_FILE = "/effect.json";
 constexpr uint32_t EFFECT_SAVE_DELAY_MS = 2000;  // quiet time before writing flash
 constexpr uint32_t ARTNET_HOLD_MS = 3000;        // Art-Net keeps priority this long

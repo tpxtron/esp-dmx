@@ -13,6 +13,9 @@ void begin();
 // Rebuilds the engine's copy of the patch; call after any profile or fixture change.
 void refreshPatch();
 
+// Call after chase `id` was saved or deleted: reloads or drops the active one.
+void chaseChanged(uint16_t id);
+
 // Writes the current effect frame into the DMX buffer.
 void tick();
 
