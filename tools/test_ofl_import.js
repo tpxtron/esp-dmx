@@ -36,13 +36,25 @@ assert.deepStrictEqual(pixels([insert('eachPixelABC', 'perPixel')], {pixelKeys: 
 assert.deepStrictEqual(pixels([insert('eachPixelGroup', 'perPixel')], {pixelGroups: {L: [], R: []}}),
   ['Red', 'Green', 'Red', 'Green']);
 // resolved template keys listed directly; a fine byte must not become a colour
-assert.deepStrictEqual(pixels(['Red 1', 'Green Left', 'Red 1 fine'], {}), ['Red', 'Green', 'Red 1 fine']);
+assert.deepStrictEqual(pixels(['Red 1', 'Green Left', 'Red 1 fine'], {pixelKeys: [[['1', 'Left']]]}),
+  ['Red', 'Green', 'Red 1 fine']);
+// only real pixel keys fill a template (GigBAR 2 has "White / UV Strobe Speed")
+assert.deepStrictEqual(pixels(['Red 1 / Running Speed', 'Red 9'], {pixelCount: [4, 1, 1]}),
+  ['Red 1 / Running Speed', 'Red 9']);
+assert.deepStrictEqual(pixels(['Red 2', 'Green (2, 1)'], {pixelCount: [2, 2, 1]}), ['Red 2', 'Green']);
+assert.deepStrictEqual(pixels(['Red Bar'], {pixelGroups: {Bar: []}}), ['Red']);
 for (const order of ['perPixel', 'perChannel']) {
   assert.strictEqual(pixels([insert('eachPixelXYZ', order)], {pixelCount: [100, 100, 1]}).length, 33);
 }
 assert.strictEqual(oflModes({availableChannels: {}, modes: [{name: 'big', channels: Array(40).fill('x')}]})[0].channels.length, 33);
 
-for (const bad of [null, {}, [], {modes: []}, {modes: [{name: 'x'}]}, {modes: {}}]) {
+// a template that also strobes is not a plain colour: keep the full key
+assert.deepStrictEqual(one({}, ['Red Laser'], {matrix: {pixelKeys: [[['Laser']]]},
+  templateChannels: {'Red $pixelKey': {capabilities: [{type: 'ColorIntensity', color: 'Red'}, {type: 'ShutterStrobe'}]}}}),
+  ['Red Laser']);
+const mode = channels => ({modes: [{name: 'x', channels}]});
+for (const bad of [null, {}, [], {modes: []}, {modes: [{name: 'x'}]}, {modes: {}},
+                   mode([{name: 'Red'}]), mode([5]), mode([insert('eachPixelXYZ', 'perPixel')])]) {
   assert.throws(() => oflModes(bad), /fixture/i, JSON.stringify(bad));
 }
 console.log('ofl_import: OK');

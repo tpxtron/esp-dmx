@@ -198,7 +198,7 @@ AsyncCallbackJsonWebHandler *jsonHandler(const char *url, ArJsonRequestHandlerFu
 
 void setupWebServer() {
   server.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
-    request->send(200, "text/html", INDEX_HTML);
+    request->send(200, "text/html", reinterpret_cast<const uint8_t *>(INDEX_HTML), sizeof(INDEX_HTML) - 1);
   });
 
   server.on("/api/status", HTTP_GET, handleStatus);

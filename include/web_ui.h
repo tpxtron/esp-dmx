@@ -384,9 +384,13 @@ function esc(text){ return String(text).replace(/[&<>"']/g, c => `&#${c.charCode
 // Open Fixture Library definition -> [{name, channels}] with channel names the
 // effects recognize. Lists longer than 32 are cut off at 33 ("too large").
 function oflModes(fixture){
+  const invalid = () => new Error('Not an Open Fixture Library fixture file');
   const modes = fixture && fixture.modes;
-  if(!Array.isArray(modes) || !modes.length || !modes.every(m => m && Array.isArray(m.channels))){
-    throw new Error('Not an Open Fixture Library fixture file');
+  const isEntry = e => e === null || typeof e === 'string' ||
+    (e && e.insert === 'matrixChannels' && Array.isArray(e.templateChannels));
+  if(!Array.isArray(modes) || !modes.length ||
+     !modes.every(m => m && Array.isArray(m.channels) && m.channels.every(isEntry))){
+    throw invalid();
   }
   const available = fixture.availableChannels || {};
   const templates = fixture.templateChannels || {};
@@ -405,6 +409,17 @@ function oflModes(fixture){
     return key.replace('$pixelKey', '').trim();
   };
 
+  // the names that may stand for "$pixelKey" (numbers follow OFL's defaults)
+  const pixelKeys = new Set([...(matrix.pixelKeys || []).flat(2), ...Object.keys(matrix.pixelGroups || {})]);
+  if(matrix.pixelCount){
+    const [x, y, z] = matrix.pixelCount;
+    const axes = matrix.pixelCount.map((n, i) => n > 1 ? i : -1).filter(i => i >= 0);
+    for(let a = 1; a <= x; a++) for(let b = 1; b <= y; b++) for(let c = 1; c <= z; c++){
+      const at = [a, b, c];
+      pixelKeys.add(axes.length < 2 ? String(at[axes[0] || 0]) : `(${axes.map(i => at[i]).join(', ')})`);
+    }
+  }
+
   // a key is either defined directly or is a filled-in template ("Red 1")
   const resolve = key => {
     if(key === null) return 'Unused';
@@ -413,8 +428,12 @@ function oflModes(fixture){
       const [head, tail] = template.split('$pixelKey');
       if(tail === undefined || key.length <= head.length + tail.length) continue;
       if(!key.startsWith(head) || !key.endsWith(tail)) continue;
-      if(/fine/i.test(key.slice(head.length, key.length - tail.length))) continue;
-      return channelName(templates[template], template);
+      if(!pixelKeys.has(key.slice(head.length, key.length - tail.length))) continue;
+      // strip the pixel only from a plain colour or dimmer ("Red Laser" may also strobe)
+      const def = templates[template];
+      const name = channelName(def, template);
+      const plain = !def.capabilities || def.capabilities.length === 1;
+      return plain && ['Red', 'Green', 'Blue', 'White', 'Dimmer'].includes(name) ? name : key;
     }
     return String(key);
   };
@@ -432,6 +451,7 @@ function oflModes(fixture){
     for(const entry of mode.channels){
       if(!entry || entry.insert !== 'matrixChannels'){ add(resolve(entry)); continue; }
       const count = Math.min(pixelCount(entry.repeatFor), 33);
+      if(!count) throw invalid();
       const names = entry.templateChannels.map(k => k === null ? 'Unused' : channelName(templates[k], k));
       if(entry.channelOrder === 'perChannel'){
         names.forEach(n => { for(let i = 0; i < count; i++) add(n); });
@@ -701,12 +721,13 @@ async function installLibraryMode(){
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({name, channels: mode.channels})
     });
-    libMessage(`Installed "${name}". Add it on the Fixtures tab.`, 'ok');
-    await refreshProfiles();
   }catch(e){
     libMessage(e.message, 'error');
     $('lib-install').disabled = false;
+    return;
   }
+  libMessage(`Installed "${name}". Add it on the Fixtures tab.`, 'ok');
+  refreshProfiles().catch(() => libMessage(`Installed "${name}". Reload the page to see it.`, 'ok'));
 }
 
 function channelRowsCount(){
