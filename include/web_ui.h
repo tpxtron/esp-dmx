@@ -352,6 +352,71 @@ let uiUpdateScheduled = false;
 let ws = null;
 
 function $(id){ return document.getElementById(id); }
+function esc(text){ return String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`); }
+
+// OFL-CONVERT-BEGIN
+// Open Fixture Library definition -> [{name, channels}] with channel names the
+// effects recognize. Lists longer than 32 are cut off at 33 ("too large").
+function oflModes(fixture){
+  const modes = fixture && fixture.modes;
+  if(!Array.isArray(modes) || !modes.length || !modes.every(m => m && Array.isArray(m.channels))){
+    throw new Error('Not an Open Fixture Library fixture file');
+  }
+  const available = fixture.availableChannels || {};
+  const templates = fixture.templateChannels || {};
+  const matrix = fixture.matrix || {};
+
+  const channelName = (def, key) => {
+    const caps = def && (def.capabilities || [def.capability]);
+    if(caps && caps.length === 1 && caps[0]){
+      const {type, color} = caps[0];
+      if(type === 'ColorIntensity'){
+        if(['Red', 'Green', 'Blue', 'White'].includes(color)) return color;
+        if(color === 'Warm White' || color === 'Cold White') return 'White';
+      }
+      if(type === 'Intensity' && /^(master )?(dimmer|intensity)$/i.test(def.name || key)) return 'Dimmer';
+    }
+    return key.replace('$pixelKey', '').trim();
+  };
+
+  // a key is either defined directly or is a filled-in template ("Red 1")
+  const resolve = key => {
+    if(key === null) return 'Unused';
+    if(available[key]) return channelName(available[key], key);
+    for(const template in templates){
+      const [head, tail] = template.split('$pixelKey');
+      if(tail === undefined || key.length <= head.length + tail.length) continue;
+      if(!key.startsWith(head) || !key.endsWith(tail)) continue;
+      if(/fine/i.test(key.slice(head.length, key.length - tail.length))) continue;
+      return channelName(templates[template], template);
+    }
+    return String(key);
+  };
+
+  const pixelCount = repeatFor => {
+    if(Array.isArray(repeatFor)) return repeatFor.length;
+    if(repeatFor === 'eachPixelGroup') return Object.keys(matrix.pixelGroups || {}).length;
+    if(matrix.pixelCount) return matrix.pixelCount.reduce((a, b) => a * b, 1);
+    return new Set((matrix.pixelKeys || []).flat(2).filter(k => k !== null)).size;
+  };
+
+  return modes.map(mode => {
+    const channels = [];
+    const add = name => { if(channels.length <= 32) channels.push(name); };
+    for(const entry of mode.channels){
+      if(!entry || entry.insert !== 'matrixChannels'){ add(resolve(entry)); continue; }
+      const count = Math.min(pixelCount(entry.repeatFor), 33);
+      const names = entry.templateChannels.map(k => k === null ? 'Unused' : channelName(templates[k], k));
+      if(entry.channelOrder === 'perChannel'){
+        names.forEach(n => { for(let i = 0; i < count; i++) add(n); });
+      } else {
+        for(let i = 0; i < count; i++) names.forEach(add);
+      }
+    }
+    return {name: String(mode.name || mode.shortName || 'Mode'), channels};
+  });
+}
+// OFL-CONVERT-END
 
 document.querySelectorAll('nav .tab').forEach(btn=>{
   btn.addEventListener('click', ()=>{
@@ -475,11 +540,11 @@ async function refreshStatus(){
   try{
     const s = await api('/api/status');
     $('wifi-ap-name').textContent = s.apSsid;
-    let html = `AP: <b>${s.apSsid}</b> (${s.apIp})<br>`;
+    let html = `AP: <b>${esc(s.apSsid)}</b> (${s.apIp})<br>`;
     if(s.staConnected){
-      html += `<span class="dot on"></span>WiFi: <b>${s.staSsid}</b> — ${s.staIp}`;
+      html += `<span class="dot on"></span>WiFi: <b>${esc(s.staSsid)}</b> — ${s.staIp}`;
     } else if(s.staSsid){
-      html += `<span class="dot off"></span>WiFi: connecting to <b>${s.staSsid}</b>...`;
+      html += `<span class="dot off"></span>WiFi: connecting to <b>${esc(s.staSsid)}</b>...`;
     } else {
       html += `<span class="dot off"></span>WiFi not configured`;
     }
@@ -504,7 +569,7 @@ function addChannelRow(value){
   row.className = 'channel-row';
   row.innerHTML = `
     <span class="chnum"></span>
-    <input type="text" placeholder="e.g. Red" value="${value ? value.replace(/"/g,'&quot;') : ''}">
+    <input type="text" placeholder="e.g. Red" value="${value ? esc(value) : ''}">
     <button type="button" onclick="removeChannelRow(this)">&times;</button>
   `;
   wrap.appendChild(row);
@@ -587,8 +652,8 @@ function profileRow(p){
   div.innerHTML = `
     <div class="fixture-head">
       <div>
-        <div class="name">${p.name}</div>
-        <div class="addr">${p.channels.length} ch: ${p.channels.join(', ')}</div>
+        <div class="name">${esc(p.name)}</div>
+        <div class="addr">${p.channels.length} ch: ${esc(p.channels.join(', '))}</div>
       </div>
       <div class="fixture-actions">
         <button onclick="editProfile(${p.id})">Edit</button>
@@ -614,7 +679,7 @@ async function refreshProfiles(){
   const select = $('fx-profile');
   const prevValue = select.value;
   select.innerHTML = profilesCache.map(p =>
-    `<option value="${p.id}">${p.name} (${p.channels.length}ch)</option>`
+    `<option value="${p.id}">${esc(p.name)} (${p.channels.length}ch)</option>`
   ).join('');
   if(prevValue && profilesCache.some(p => String(p.id) === prevValue)) select.value = prevValue;
 }
@@ -630,7 +695,7 @@ function fixtureCard(fx){
     const v = dmxValues[fx.address - 1 + i] || 0;
     channelsHtml += `
       <div class="channel">
-        <div class="lbl">${chName} (addr ${fx.address + i})</div>
+        <div class="lbl">${esc(chName)} (addr ${fx.address + i})</div>
         <input type="range" min="0" max="255" value="${v}" data-ch="${i}"
           oninput="liveSetFixtureChannel(${fx.id}, ${i}, this.value)">
         <span class="val" data-ch="${i}">${v}</span>
@@ -640,8 +705,8 @@ function fixtureCard(fx){
   div.innerHTML = `
     <div class="fixture-head">
       <div>
-        <div class="name">${fx.name}</div>
-        <div class="addr">${fx.profileName} — address ${fx.address} - ${fx.address + fx.channels.length - 1} (${fx.channels.length} ch)</div>
+        <div class="name">${esc(fx.name)}</div>
+        <div class="addr">${esc(fx.profileName)} — address ${fx.address} - ${fx.address + fx.channels.length - 1} (${fx.channels.length} ch)</div>
       </div>
       <div class="fixture-actions">
         <button onclick="deleteFixture(${fx.id})">Delete</button>
@@ -798,7 +863,7 @@ function presetRow(p){
   div.innerHTML = `
     <div class="fixture-head">
       <div class="field" style="flex:1; min-width:160px;">
-        <input type="text" value="${p.name}" data-preset-name="${p.id}">
+        <input type="text" value="${esc(p.name)}" data-preset-name="${p.id}">
       </div>
       <div class="fixture-actions">
         <button onclick="recallPreset(${p.id})">Recall</button>
