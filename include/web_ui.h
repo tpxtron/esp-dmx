@@ -1246,6 +1246,7 @@ const BLACK = '#00000000';
 
 window.addEventListener('beforeunload', e => { if(chaseDirty) e.preventDefault(); });
 document.querySelector('nav [data-tab="chases"]').addEventListener('click', () => showChaseTab());
+if(location.hash === '#chases') showChaseTab();
 
 function chaseMessage(text, kind){
   $('ch-msg').className = 'msg ' + (kind || '');
@@ -1297,7 +1298,10 @@ async function openChase(id){
     $('ch-select').value = id;
     chaseMessage('');
     renderChase();
-  }catch(e){ chaseMessage(e.message, 'error'); }
+  }catch(e){
+    $('ch-select').value = chaseDraft ? chaseDraft.id : '';
+    chaseMessage(e.message, 'error');
+  }
 }
 
 function newChase(){
@@ -1398,8 +1402,12 @@ function renderChase(){
 }
 
 async function saveChase(start){
-  const draft = chaseDraft;
+  const draft = chaseDraft, card = $('tab-chases');
+  if(card.inert) return; // a save is already running
+  // without the columns every color would be saved away
+  if(!chaseColumns.length){ chaseMessage('No fixtures loaded. Open the Chases tab again.', 'error'); return; }
   chaseMessage('');
+  card.inert = true; // no second save and no edits that would be taken as saved
   try{
     const saved = await postJson('/api/chases', {
       id: draft.id || undefined,
@@ -1409,16 +1417,17 @@ async function saveChase(start){
       steps: draft.steps.map(step => ({fadeMs: step.fadeMs, colors: chaseColumns.map(c => step.colors[c.id] || BLACK)}))
     });
     draft.id = saved.id;
-    if(chaseDraft === draft) chaseDirty = false;
+    chaseDirty = false;
     await refreshChaseList();
     if(start) await postJson('/api/effect', {effect: 'custom', chase: draft.id, running: true});
     chaseMessage(start ? 'Saved and started.' : 'Saved.', 'ok');
     refreshEffect();
   }catch(e){ chaseMessage(e.message, 'error'); }
+  finally{ card.inert = false; }
 }
 
 async function deleteChase(){
-  if(!chaseDraft || !confirm('Delete this chase?')) return;
+  if(!chaseDraft || !confirm(`Delete the chase "${chaseDraft.name}"?`)) return;
   try{
     if(chaseDraft.id) await postJson('/api/chases/delete', {id: chaseDraft.id});
     chaseDraft = null;

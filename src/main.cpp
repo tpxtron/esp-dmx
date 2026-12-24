@@ -392,6 +392,10 @@ void setupWebServer() {
       sendJsonError(request, 400, error);
       return;
     }
+    if (!json["id"].isNull() && !json["id"].is<uint16_t>()) {
+      sendJsonError(request, 400, "id must be a chase id");
+      return;
+    }
     String err;
     uint16_t id = Chases::save(json["id"] | 0, chase, err);
     if (!id) {
