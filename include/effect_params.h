@@ -14,7 +14,7 @@ constexpr uint32_t SPEED_MAX_MS = 60000;
 constexpr uint32_t REPEAT_MAX = 1000;
 
 // Order matches enum Effect.
-static const char *const EFFECT_NAMES[] = {"static", "cycle", "fade", "chase", "running", "rainbow"};
+static const char *const EFFECT_NAMES[] = {"static", "cycle", "fade", "chase", "running", "rainbow", "custom"};
 
 // Applies the fields present in `in`. Returns an error message and changes
 // nothing if any of them is invalid.
@@ -27,8 +27,8 @@ inline const char *applyJson(JsonVariantConst in, Params &params, bool &running)
   if (!(v = in["effect"]).isNull()) {
     const char *name = v.is<const char *>() ? v.as<const char *>() : "";
     int i = 0;
-    while (i < 6 && strcmp(name, EFFECT_NAMES[i]) != 0) i++;
-    if (i == 6) return "Unknown effect";
+    while (i < 7 && strcmp(name, EFFECT_NAMES[i]) != 0) i++;
+    if (i == 7) return "Unknown effect";
     p.effect = static_cast<Effect>(i);
   }
   if (!(v = in["running"]).isNull()) {
@@ -52,6 +52,10 @@ inline const char *applyJson(JsonVariantConst in, Params &params, bool &running)
     if (!v.is<uint32_t>() || v.as<uint32_t>() > REPEAT_MAX) return "repeat must be 0-1000";
     p.repeat = v.as<uint32_t>();
   }
+  if (!(v = in["chase"]).isNull()) {
+    if (!v.is<uint16_t>()) return "chase must be a chase id";
+    p.chase = v.as<uint16_t>();
+  }
   if (!(v = in["colors"]).isNull()) {
     JsonArrayConst list = v.as<JsonArrayConst>();
     if (list.size() < 1 || list.size() > MAX_COLORS) return "colors needs 1-8 entries";
@@ -73,6 +77,7 @@ inline void paramsToJson(const Params &p, bool running, JsonObject out) {
   out["brightness"] = p.brightness;
   out["reverse"] = p.reverse;
   out["repeat"] = p.repeat;
+  out["chase"] = p.chase;
   JsonArray colors = out["colors"].to<JsonArray>();
   for (int i = 0; i < p.colorCount; i++) {
     const Color &c = p.colors[i];

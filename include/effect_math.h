@@ -6,10 +6,12 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
+#include <vector>
 
 namespace fx {
 
-enum class Effect : uint8_t { Static, Cycle, Fade, Chase, Running, Rainbow };
+enum class Effect : uint8_t { Static, Cycle, Fade, Chase, Running, Rainbow, Custom };
 enum class Role : uint8_t { None, Red, Green, Blue, White, Dimmer };
 
 struct Color { uint8_t r, g, b, w; };
@@ -23,8 +25,20 @@ struct Params {
   uint8_t brightness = 255;
   bool reverse = false;
   uint16_t repeat = 0;  // 0 = endless
+  uint16_t chase = 0;   // custom chase to play, 0 = none
   uint8_t colorCount = 3;
   Color colors[MAX_COLORS] = {{255, 0, 0, 0}, {0, 255, 0, 0}, {0, 0, 255, 0}};
+};
+
+constexpr int MAX_STEPS = 32;
+
+// A user-defined chase; step colors are in the order of `fixtures`.
+struct Step { uint32_t fadeMs; std::vector<Color> colors; };
+struct Chase {
+  std::string name;
+  uint32_t speedMs = 1000;  // duration of one step
+  std::vector<uint16_t> fixtures;
+  std::vector<Step> steps;
 };
 
 // Matches the whole channel name, ignoring case and surrounding spaces.
@@ -105,16 +119,39 @@ inline Color colorAt(const Params &p, uint16_t index, uint16_t count, uint32_t e
     case Effect::Chase: return p.colors[(step % n + n - i % n) % n];
     case Effect::Running: return i == step % count ? p.colors[step / count % n] : off;
     case Effect::Rainbow: return hueColor((i * 1536 / count + 1536 - t * 1536 / speed) % 1536);
+    case Effect::Custom: break;  // see chaseColor()
   }
   return off;
 }
 
+// Custom chase: each step fades in from the previous one, then holds.
+inline Color chaseColor(const Chase &chase, uint16_t fixtureId, uint32_t speedMs, bool reverse, uint32_t elapsedMs) {
+  const Color off{0, 0, 0, 0};
+  const uint32_t n = chase.steps.size();
+  size_t column = 0;
+  while (column < chase.fixtures.size() && chase.fixtures[column] != fixtureId) column++;
+  if (!n || column == chase.fixtures.size()) return off;
+
+  const uint32_t speed = speedMs ? speedMs : 1;
+  const uint32_t k = elapsedMs / speed, t = elapsedMs % speed;
+  const uint32_t current = reverse ? (n - k % n) % n : k % n;
+  const uint32_t previous = reverse ? (current + 1) % n : (current + n - 1) % n;
+  const Color to = chase.steps[current].colors[column];
+  // the fade belongs to the pair of steps, so it stays with it when reversed
+  uint32_t fade = chase.steps[reverse ? previous : current].fadeMs;
+  if (fade > speed) fade = speed;
+  if (!k || t >= fade) return to;
+  return mix(chase.steps[previous].colors[column], to, t, fade);
+}
+
 // Total run time for a finite effect; 0 = never ends.
+// `count` is the number of fixtures, for Effect::Custom the number of steps.
 inline uint32_t totalMs(const Params &p, uint16_t count) {
   uint32_t steps = 1;  // rainbow: one revolution
   switch (p.effect) {
     case Effect::Static: return 0;
-    case Effect::Running: steps = count; break;
+    case Effect::Running:
+    case Effect::Custom: steps = count; break;
     case Effect::Rainbow: break;
     default: steps = p.colorCount; break;
   }
